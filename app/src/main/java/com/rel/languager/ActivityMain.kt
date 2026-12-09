@@ -3,14 +3,11 @@ package com.rel.languager
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.TextView
-import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SearchView
@@ -18,34 +15,27 @@ import androidx.appcompat.widget.Toolbar
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import android.widget.Button
 import com.google.android.material.snackbar.Snackbar
-import com.rel.languager.Constants.PREF_APP_LANGUAGE_MAP
-import com.rel.languager.Constants.SHARED_PREF_FILE_NAME
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 class ActivityMain : AppCompatActivity() {
-    private val pref by lazy {
-        try {
-            getSharedPreferences(SHARED_PREF_FILE_NAME, MODE_WORLD_READABLE)
-        } catch (_: Exception) {
-            null
-        }
-    }
 
     private lateinit var appListRecyclerView: RecyclerView
     private lateinit var searchView: SearchView
     private lateinit var loadingProgress: ProgressBar
     private lateinit var noAppsText: TextView
-    private lateinit var saveButton: Button
+    private lateinit var globalLanguageText: TextView
     private val enabledApps = mutableListOf<ApplicationInfo>()
     private val languageMappings = mutableMapOf<String, String>()
+    private var globalLanguage: String = Constants.DEFAULT_LANGUAGE
     private val mainScope = CoroutineScope(Dispatchers.Main)
-    private var hasUnsavedChanges = false
+
+    private val serviceListener = PreferencesRepository.ServiceStateListener { ready ->
+        runOnUiThread { onServiceStateChanged(ready) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,7 +44,10 @@ class ActivityMain : AppCompatActivity() {
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
 
-        if (pref == null) {
+        initializeViews()
+        setupListeners()
+
+        if (!PreferencesRepository.isReady) {
             AlertDialog.Builder(this)
                 .setMessage(R.string.module_not_enabled)
                 .setPositiveButton(R.string.close) { _, _ -> finish() }
@@ -63,35 +56,38 @@ class ActivityMain : AppCompatActivity() {
             return
         }
 
-        initializeViews()
-        setupListeners()
-        loadLanguageMappings()
+        loadPreferences()
         loadEnabledApps()
-
-        setupBackPressHandling()
     }
 
-    private fun setupBackPressHandling() {
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (hasUnsavedChanges) {
-                    AlertDialog.Builder(this@ActivityMain)
-                        .setTitle(R.string.unsaved_changes_title)
-                        .setMessage(R.string.unsaved_changes_message)
-                        .setPositiveButton(R.string.save_and_exit) { _, _ ->
-                            saveLanguageMappings()
-                            finish()
-                        }
-                        .setNegativeButton(R.string.discard_and_exit) { _, _ ->
-                            finish()
-                        }
-                        .setNeutralButton(R.string.cancel, null)
-                        .show()
-                } else {
-                    finish()
-                }
-            }
-        })
+    override fun onStart() {
+        super.onStart()
+        PreferencesRepository.addListener(serviceListener)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        PreferencesRepository.removeListener(serviceListener)
+    }
+
+    private fun onServiceStateChanged(ready: Boolean) {
+        if (!ready) {
+            Snackbar.make(
+                findViewById(R.id.root_view_for_snackbar),
+                R.string.framework_disconnected,
+                Snackbar.LENGTH_LONG
+            ).show()
+            return
+        }
+        // Re-read in case preferences changed while the service was away.
+        loadPreferences()
+        refreshGlobalLabel()
+        if (appListRecyclerView.adapter == null) {
+            // The service connected after onCreate showed the "not enabled" dialog.
+            loadEnabledApps()
+        } else {
+            appListRecyclerView.adapter?.notifyDataSetChanged()
+        }
     }
 
     private fun initializeViews() {
@@ -99,7 +95,7 @@ class ActivityMain : AppCompatActivity() {
         searchView = findViewById(R.id.search_view)
         loadingProgress = findViewById(R.id.loading_progress)
         noAppsText = findViewById(R.id.no_apps_text)
-        saveButton = findViewById(R.id.save_button)
+        globalLanguageText = findViewById(R.id.global_language_text)
 
         appListRecyclerView.layoutManager = LinearLayoutManager(this)
     }
@@ -116,7 +112,8 @@ class ActivityMain : AppCompatActivity() {
                 setTextColor(ContextCompat.getColor(this@ActivityMain, android.R.color.white))
                 setHintTextColor(ContextCompat.getColor(this@ActivityMain, R.color.teal_200))
                 try {
-                    val cursorDrawableField = TextView::class.java.getDeclaredField("mCursorDrawableRes")
+                    val cursorDrawableField =
+                        TextView::class.java.getDeclaredField("mCursorDrawableRes")
                     cursorDrawableField.isAccessible = true
                     cursorDrawableField.set(this, R.drawable.white_cursor)
                 } catch (e: Exception) {
@@ -136,56 +133,31 @@ class ActivityMain : AppCompatActivity() {
             })
         }
 
-        saveButton.setOnClickListener {
-            saveLanguageMappings()
-        }
-    }
-
-    private fun loadLanguageMappings() {
-        languageMappings.clear()
-        pref?.let { preferences ->
-            val mappings = LanguageUtils.getAllLanguageMappings(preferences)
-            languageMappings.putAll(mappings)
-        }
-
-        hasUnsavedChanges = false
-    }
-
-    private fun saveLanguageMappings() {
-        try {
-            pref?.let { preferences ->
-                val editor = preferences.edit()
-
-                val allPrefs = preferences.all
-                for (key in allPrefs.keys) {
-                    if (key != Constants.PREF_APP_LANGUAGE_MAP) {
-                        editor.remove(key)
-                    }
-                }
-
-                for ((packageName, languageCode) in languageMappings) {
-                    if (languageCode != Constants.DEFAULT_LANGUAGE) {
-                        editor.putString(packageName, languageCode)
-                    }
-                }
-
-                editor.apply()
+        findViewById<View>(R.id.global_language_card).setOnClickListener {
+            val intent = Intent(this, LanguageSelectionActivity::class.java).apply {
+                putExtra(LanguageSelectionActivity.EXTRA_SELECTION_MODE, LanguageSelectionActivity.MODE_GLOBAL)
+                putExtra(LanguageSelectionActivity.EXTRA_CURRENT_LANGUAGE, globalLanguage)
             }
-
-            Snackbar.make(
-                findViewById(R.id.root_view_for_snackbar),
-                R.string.settings_saved,
-                Snackbar.LENGTH_SHORT
-            ).show()
-
-            hasUnsavedChanges = false
-        } catch (e: Exception) {
-            Snackbar.make(
-                findViewById(R.id.root_view_for_snackbar),
-                R.string.error_saving_settings,
-                Snackbar.LENGTH_SHORT
-            ).show()
+            startActivityForResult(intent, REQUEST_GLOBAL_LANGUAGE)
         }
+    }
+
+    private fun loadPreferences() {
+        languageMappings.clear()
+        val snapshot = PreferencesRepository.snapshot() ?: return
+        for ((key, value) in snapshot) {
+            if (value !is String) continue
+            when (key) {
+                Constants.PREF_GLOBAL_LANGUAGE -> globalLanguage = value
+                else -> languageMappings[key] = value
+            }
+        }
+        refreshGlobalLabel()
+    }
+
+    private fun refreshGlobalLabel() {
+        globalLanguageText.text =
+            LanguageUtils.getLanguageDisplayLabel(globalLanguage, getString(R.string.system_default))
     }
 
     private fun loadEnabledApps() {
@@ -210,12 +182,9 @@ class ActivityMain : AppCompatActivity() {
                     val adapter = AppLanguageAdapter(
                         this@ActivityMain,
                         enabledApps,
-                        languageMappings
-                    ) { packageName, languageCode ->
-                        languageMappings[packageName] = languageCode
-                        hasUnsavedChanges = true
-                    }
-
+                        languageMappings,
+                        globalLanguage
+                    )
                     appListRecyclerView.adapter = adapter
                     loadingProgress.visibility = View.GONE
                     appListRecyclerView.visibility = View.VISIBLE
@@ -260,19 +229,49 @@ class ActivityMain : AppCompatActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != Activity.RESULT_OK || data == null) return
 
-        if (requestCode == AppLanguageAdapter.REQUEST_LANGUAGE_SELECTION && resultCode == Activity.RESULT_OK) {
-            data?.getStringExtra(LanguageSelectionActivity.RESULT_LANGUAGE_CODE)?.let { languageCode ->
-                // Get the package name from the data
-                val packageName = data.getStringExtra(LanguageSelectionActivity.EXTRA_PACKAGE_NAME) ?: return@let
+        val languageCode =
+            data.getStringExtra(LanguageSelectionActivity.RESULT_LANGUAGE_CODE) ?: return
 
-                // Update the language mapping
-                languageMappings[packageName] = languageCode
-                hasUnsavedChanges = true
+        when (requestCode) {
+            REQUEST_GLOBAL_LANGUAGE -> {
+                globalLanguage = languageCode
+                PreferencesRepository.edit {
+                    putString(Constants.PREF_GLOBAL_LANGUAGE, languageCode)
+                }
+                refreshGlobalLabel()
+                notifySaved()
+            }
 
-                // Refresh the adapter to show the updated language
-                (appListRecyclerView.adapter as? AppLanguageAdapter)?.notifyDataSetChanged()
+            AppLanguageAdapter.REQUEST_LANGUAGE_SELECTION -> {
+                val packageName =
+                    data.getStringExtra(LanguageSelectionActivity.EXTRA_PACKAGE_NAME) ?: return
+                if (languageCode == Constants.DEFAULT_LANGUAGE) {
+                    // Resetting to system default removes the per-app override so it follows the global language.
+                    languageMappings.remove(packageName)
+                    PreferencesRepository.edit { remove(packageName) }
+                } else {
+                    languageMappings[packageName] = languageCode
+                    PreferencesRepository.edit { putString(packageName, languageCode) }
+                }
+                appListRecyclerView.adapter?.notifyDataSetChanged()
+                notifySaved()
             }
         }
+    }
+
+    private fun notifySaved() {
+        val messageRes =
+            if (PreferencesRepository.isReady) R.string.settings_saved else R.string.error_saving_settings
+        Snackbar.make(
+            findViewById(R.id.root_view_for_snackbar),
+            messageRes,
+            Snackbar.LENGTH_SHORT
+        ).show()
+    }
+
+    companion object {
+        private const val REQUEST_GLOBAL_LANGUAGE = 1002
     }
 }

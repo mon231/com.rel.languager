@@ -1,99 +1,85 @@
 # Languager - Language Spoofing Xposed Module
 
 ## Overview
-Languager is an Xposed module that allows you to change the language of specific Android applications, without changing your system language. This is particularly useful against apps that enforce system language settings or buggy apps that fail to show the selected language from app's settings.
+Languager is an Xposed module that allows you to change the language of Android applications, without changing your system language. This is particularly useful against apps that enforce system language settings or buggy apps that fail to show the selected language from app's settings.
 
 ## Features
-- **Per-App Language Selection**: Choose a different language for each app independently
-- **Comprehensive Language Support**: 26+ languages available including English, French, German, Spanish, Italian, Portuguese, Russian, Chinese, Japanese, Korean, Arabic, Hebrew, Hindi, and many more
-- **User-Friendly Interface**: Easy-to-use UI with app search functionality and intuitive language selection
-- **Wide Compatibility**: Works on Android 5.0+ (API 21+) with support for both older and newer Android versions
-- **Efficient Hooking Mechanism**: Hooks all locale-related methods to ensure complete language spoofing
+- **Global language**: pick one language once and it is applied to every hooked app — no per-app configuration required
+- **Per-app overrides**: any app can still override the global language, or be reset to follow it
+- **Instant application**: settings are stored in framework-managed remote preferences and pushed to running processes over binder, so changes take effect without restarting the target app or the device
+- **Comprehensive Language Support**: every locale available on the device is selectable
+- **User-Friendly Interface**: app search, a global-language card and an override list
+- **Efficient Hooking Mechanism**: hooks all locale-related methods to ensure complete language spoofing
 
 ## Technical Details
-- **Language Spoofing Mechanism**:
-  - Uses Xposed framework for comprehensive method hooking
-  - Targets all locale-related methods across different API levels:
-    - `Configuration.getLocales()` (API 24+)
-    - `Configuration.getLocale()` (API < 24)
-    - `Configuration.locale` property
-    - `Resources.getConfiguration().locale`
-    - `Locale.getDefault()`
-    - `Locale.getDefault(Category)` (API 24+)
-    - `LocaleList.getDefault()` (API 24+)
-    - `LocaleList.getAdjustedDefault()` (API 24+)
-  - Dynamically replaces system locale with user-selected language
-  - Handles API differences between Android versions
-
-- **Shared Preferences**:
-  - Uses XSharedPreferences for cross-process configuration storage
-  - Implements world-readable preferences for Xposed module access
-  - Direct key-value storage for app-language mappings
+- **Modern Xposed API**: built against the [libxposed](https://github.com/libxposed/api) API
+  (`io.github.libxposed:api:102`, `targetApiVersion=102`). The legacy `de.robv.android.xposed`
+  API is no longer used.
+- **Module entry**: declared in `META-INF/xposed/java_init.list` (class extending
+  `io.github.libxposed.api.XposedModule`) with module metadata in
+  `META-INF/xposed/module.prop`.
+- **Language spoofing mechanism** — the following are intercepted with the modern
+  `XposedInterface.hook(Executable)` API and return the forced locale while active:
+  - `Locale.getDefault()` and `Locale.getDefault(Category)`
+  - `Configuration.getLocales()` / `setLocales()` (API 24+) and the `Configuration.locale` field
+  - `Resources.getConfiguration()`, `Resources.updateConfiguration()`, `Resources.getSystem()`
+  - `Configuration` constructors and `setLocale()`
+  - `LocaleList.getDefault()` / `getAdjustedDefault()`
+- **Configuration storage**: framework-managed **remote preferences**
+  (`XposedInterface.getRemotePreferences` in hooked processes, `XposedService` in the module app)
+  replace the old world-readable `XSharedPreferences`/`MODE_WORLD_READABLE` mechanism, including
+  its `chmod` workaround. The hooked side is read-only and receives live updates.
 
 ## Requirements
-- Android device with Xposed framework installed (LSPosed, EdXposed, etc.)
-- Android 5.0+ (API 21+)
+- An Xposed-compatible framework implementing the modern libxposed API (recent LSPosed builds)
+- Android 8.0+ (API 26+)
 
 ## Installation
 1. Install the Languager APK
-2. Enable the module in your Xposed framework manager
-3. Select the apps you want to apply language spoofing to
-4. Reboot your device
-5. Open the Languager app to configure language settings for each app
-
-### LSPosed Repository Installation
-You can also install Languager directly from the LSPosed repository:
-1. Open LSPosed Manager
-2. Go to Repository tab
-3. Add the repository URL: `https://mon231.github.io/com.rel.languager`
-4. Find Languager in the list and install it
-5. Enable the module and reboot
+2. Enable the module in LSPosed Manager and select the apps it should hook (the module scope)
+3. Open Languager, choose a global language and, optionally, per-app overrides
+4. No reboot is required — changes propagate to already running apps automatically
 
 ## Usage
 1. Open the Languager app
-2. Use the search bar to find specific apps
-3. Select your preferred language for each app from the dropdown menu
-4. Click "Save Settings" to apply changes
-5. Reboot or restart the target apps for changes to take effect
+2. Tap the **Global language** card and pick a language (or *System Default*); every app without
+   an override follows it immediately
+3. Optionally tap any app in the list to give it a specific language; choosing
+   *Follow global language* removes its override
+4. Use the search bar to filter apps
 
 ## Supported Languages
-All language from your system are supported by `Languager`! Just select them. <br />
-But NOTE!!! Languager only spoofs the system-language, and won't translate app's strings for you. <br />
-In addition, some apps are installed via split-apk and do not have the language you want (they only support the system-language). <br />
-To bypass such apps and use your prefered language, temporarly switch your system-language, reinstall the app then select language in `Languager`.
-
-## Implementation Details
-- **Preference Handling**: Uses `MODE_WORLD_READABLE` with LSPosed's `xposedsharedprefs` flag for secure preference sharing
-- **Dynamic Locale Creation**: Creates locale objects for all supported languages
-- **API Level Detection**: Automatically detects device API level and uses appropriate hooking methods
-- **UI Optimization**: Efficient app list loading with search functionality
-- **Compatibility Layers**: Special handling for different Android versions and manufacturer customizations
+All languages available on the system are supported by Languager. Note that Languager only spoofs
+the system locale; it does not translate app strings. Some split-APK apps ship only the system
+language — for those, temporarily switch the system language and reinstall the app so the needed
+language resources are downloaded.
 
 ## Building from Source
 
 ### Prerequisites
-- Android Studio 4.0+
-- JDK 11+
-- Gradle 7.0+
+- JDK 17+
+- Android SDK with platform 37 (the libxposed libraries require `compileSdk 37`)
+- Gradle 9.5+ (the wrapper downloads it automatically)
 
-### Local Build (debug-mode)
-1. Clone the repository:
-   ```
-   git clone https://github.com/mon231/com.rel.languager languager
-   cd languager
-   ```
+### Build
+```
+./gradlew assembleDebug
+```
+The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-1. Build:
-   ```
-   ./gradlew clean assembleDebug
-   ```
-
-1. Find the APK at `app/build/outputs/apk/debug/app-debug.apk`
+Release artifacts used by CI:
+```
+./gradlew assembleRelease bundleRelease
+```
 
 ## Troubleshooting
-- **Module not working**: Make sure it's enabled in LSPosed/EdXposed Manager
-- **Language not changing**: Try restarting the app or rebooting your device
+- **"Module is not enabled" dialog**: the module app cannot reach the Xposed framework service.
+  Enable the module in LSPosed Manager, make sure at least one app is selected in its scope, then
+  reopen Languager.
+- **Language not changing**: confirm the target app is inside the module scope. Preference changes
+  are delivered live, but an app that already rendered its UI may need to recreate its activity to
+  re-read resources.
 
 ## Acknowledgements
-- [Xposed Framework](https://github.com/rovo89/XposedBridge)
+- [libxposed API](https://github.com/libxposed/api) and [libxposed service](https://github.com/libxposed/service)
 - [LSPosed Framework](https://github.com/LSPosed/LSPosed)
