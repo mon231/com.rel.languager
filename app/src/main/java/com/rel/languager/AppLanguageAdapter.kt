@@ -16,7 +16,7 @@ class AppLanguageAdapter(
     private val context: Context,
     private var appList: List<ApplicationInfo>,
     private val languageMappings: Map<String, String>,
-    private val globalLanguage: String
+    private var globalLanguage: String
 ) : RecyclerView.Adapter<AppLanguageAdapter.ViewHolder>() {
 
     companion object {
@@ -28,6 +28,12 @@ class AppLanguageAdapter(
         val appName: TextView = view.findViewById(R.id.app_name)
         val packageName: TextView = view.findViewById(R.id.package_name)
         val languageText: TextView = view.findViewById(R.id.language_text)
+    }
+
+    /** The global language can change while the adapter stays alive; rebind visible rows. */
+    fun updateGlobalLanguage(code: String) {
+        globalLanguage = code
+        notifyItemRangeChanged(0, itemCount)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {

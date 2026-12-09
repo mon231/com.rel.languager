@@ -5,13 +5,11 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.view.View
-import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
-import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.snackbar.Snackbar
@@ -70,7 +68,10 @@ class ActivityMain : AppCompatActivity() {
         // Re-read in case preferences changed while the service was away.
         loadPreferences()
         refreshGlobalLabel()
-        appListRecyclerView.adapter?.notifyDataSetChanged()
+        (appListRecyclerView.adapter as? AppLanguageAdapter)?.let {
+            it.updateGlobalLanguage(globalLanguage)
+            it.notifyDataSetChanged()
+        }
     }
 
     private fun updateConnectionBanner() {
@@ -95,19 +96,6 @@ class ActivityMain : AppCompatActivity() {
             isFocusable = true
             isIconified = false
             clearFocus()
-
-            val searchText = findViewById<EditText>(androidx.appcompat.R.id.search_src_text)
-            searchText?.apply {
-                setTextColor(ContextCompat.getColor(this@ActivityMain, android.R.color.white))
-                setHintTextColor(ContextCompat.getColor(this@ActivityMain, R.color.teal_200))
-                try {
-                    val cursorDrawableField =
-                        TextView::class.java.getDeclaredField("mCursorDrawableRes")
-                    cursorDrawableField.isAccessible = true
-                    cursorDrawableField.set(this, R.drawable.white_cursor)
-                } catch (e: Exception) {
-                }
-            }
 
             setOnQueryTextListener(object : SearchView.OnQueryTextListener {
                 override fun onQueryTextSubmit(query: String?): Boolean {
@@ -230,6 +218,9 @@ class ActivityMain : AppCompatActivity() {
                     putString(Constants.PREF_GLOBAL_LANGUAGE, languageCode)
                 }
                 refreshGlobalLabel()
+                // Reflect the new global language on every row immediately, no restart needed.
+                (appListRecyclerView.adapter as? AppLanguageAdapter)
+                    ?.updateGlobalLanguage(globalLanguage)
                 notifySaved()
             }
 

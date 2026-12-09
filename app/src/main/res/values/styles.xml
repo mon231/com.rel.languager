@@ -1,36 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Base application theme (Dark Mode) -->
-    <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">
-        <!-- Customize your theme here -->
-        <item name="colorPrimary">@color/colorPrimary</item>
-        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
-        <item name="colorAccent">@color/colorAccent</item>
-        <item name="android:windowBackground">@color/colorBackground</item>
-        <item name="android:textColorPrimary">@color/colorPrimaryText</item>
-        <item name="android:textColorSecondary">@color/colorSecondaryText</item>
-        <item name="android:statusBarColor">@color/colorBackground</item>
-        <item name="android:navigationBarColor">@color/colorBackground</item>
-    </style>
-
-    <!-- SearchView style for blue background with white text -->
-    <style name="SearchViewStyle" parent="Widget.AppCompat.SearchView">
-        <!-- Text color -->
-        <item name="android:textColorHint">@android:color/white</item>
-        <item name="android:textColor">@android:color/white</item>
-        
-        <!-- Search icon color -->
-        <item name="searchIcon">@drawable/ic_search_white</item>
-        <item name="closeIcon">@drawable/ic_close_white</item>
-        <item name="queryBackground">@android:color/transparent</item>
-        <item name="searchHintIcon">@null</item>
-    </style>
-
-    <!-- Card style -->
-    <style name="CardStyle">
-        <item name="android:background">@color/colorCardBackground</item>
-        <item name="android:elevation">2dp</item>
-        <item name="android:layout_marginHorizontal">8dp</item>
-        <item name="android:layout_marginVertical">4dp</item>
-    </style>
+    <!-- Material 3 styling is applied through theme attributes and inline widget styles. -->
 </resources>
