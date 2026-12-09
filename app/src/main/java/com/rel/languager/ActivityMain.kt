@@ -8,7 +8,6 @@ import android.view.View
 import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
@@ -28,6 +27,7 @@ class ActivityMain : AppCompatActivity() {
     private lateinit var loadingProgress: ProgressBar
     private lateinit var noAppsText: TextView
     private lateinit var globalLanguageText: TextView
+    private lateinit var connectionBanner: TextView
     private val enabledApps = mutableListOf<ApplicationInfo>()
     private val languageMappings = mutableMapOf<String, String>()
     private var globalLanguage: String = Constants.DEFAULT_LANGUAGE
@@ -46,16 +46,10 @@ class ActivityMain : AppCompatActivity() {
 
         initializeViews()
         setupListeners()
+        updateConnectionBanner()
 
-        if (!PreferencesRepository.isReady) {
-            AlertDialog.Builder(this)
-                .setMessage(R.string.module_not_enabled)
-                .setPositiveButton(R.string.close) { _, _ -> finish() }
-                .setCancelable(false)
-                .show()
-            return
-        }
-
+        // The app list is always usable; while the framework is offline, edits are queued
+        // in PreferencesRepository and flushed once the service binds.
         loadPreferences()
         loadEnabledApps()
     }
@@ -71,23 +65,17 @@ class ActivityMain : AppCompatActivity() {
     }
 
     private fun onServiceStateChanged(ready: Boolean) {
-        if (!ready) {
-            Snackbar.make(
-                findViewById(R.id.root_view_for_snackbar),
-                R.string.framework_disconnected,
-                Snackbar.LENGTH_LONG
-            ).show()
-            return
-        }
+        updateConnectionBanner()
+        if (!ready) return
         // Re-read in case preferences changed while the service was away.
         loadPreferences()
         refreshGlobalLabel()
-        if (appListRecyclerView.adapter == null) {
-            // The service connected after onCreate showed the "not enabled" dialog.
-            loadEnabledApps()
-        } else {
-            appListRecyclerView.adapter?.notifyDataSetChanged()
-        }
+        appListRecyclerView.adapter?.notifyDataSetChanged()
+    }
+
+    private fun updateConnectionBanner() {
+        connectionBanner.visibility =
+            if (PreferencesRepository.isReady) View.GONE else View.VISIBLE
     }
 
     private fun initializeViews() {
@@ -96,6 +84,7 @@ class ActivityMain : AppCompatActivity() {
         loadingProgress = findViewById(R.id.loading_progress)
         noAppsText = findViewById(R.id.no_apps_text)
         globalLanguageText = findViewById(R.id.global_language_text)
+        connectionBanner = findViewById(R.id.connection_banner)
 
         appListRecyclerView.layoutManager = LinearLayoutManager(this)
     }
@@ -263,7 +252,7 @@ class ActivityMain : AppCompatActivity() {
 
     private fun notifySaved() {
         val messageRes =
-            if (PreferencesRepository.isReady) R.string.settings_saved else R.string.error_saving_settings
+            if (PreferencesRepository.isReady) R.string.settings_saved else R.string.settings_queued
         Snackbar.make(
             findViewById(R.id.root_view_for_snackbar),
             messageRes,
