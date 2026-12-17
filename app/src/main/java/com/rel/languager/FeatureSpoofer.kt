@@ -1,406 +1,171 @@
 package com.rel.languager
 
-import java.util.Locale
-import android.util.Log
-import android.os.Build
-import de.robv.android.xposed.*
-import java.util.Locale.Category
-import android.content.res.Resources
 import android.content.res.Configuration
-import de.robv.android.xposed.callbacks.XC_LoadPackage
-import com.rel.languager.Constants.SHARED_PREF_FILE_NAME
+import android.content.res.Resources
+import android.os.LocaleList
+import android.util.Log
+import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
+import java.lang.reflect.Constructor
+import java.util.Locale
 
-class FeatureSpoofer: IXposedHookLoadPackage {
-    private fun log(message: String) {
-        XposedBridge.log("[Languager] $message")
+/**
+ * Modern libxposed (API 102) entry point.
+ *
+ * The language decision is read from framework-managed remote preferences on every hook
+ * invocation, so toggling the global language or adding a per-app override in the module app
+ * takes effect in already running target processes without a restart or re-hook.
+ */
+class FeatureSpoofer : XposedModule() {
+
+    companion object {
+        private const val TAG = "Languager"
     }
 
-    private val pref by lazy {
-        XSharedPreferences(BuildConfig.APPLICATION_ID, SHARED_PREF_FILE_NAME).apply {
-            reload()
+    @Volatile
+    private var forcedLocale: Locale? = null
 
-            if (!file.canRead()) {
-                log("ERROR: Preference file is not readable!")
-                makeWorldReadable()
+    private lateinit var targetPackage: String
+
+    override fun onPackageReady(param: PackageReadyParam) {
+        if (!param.isFirstPackage) return
+
+        targetPackage = param.packageName
+        if (targetPackage == moduleApplicationInfo.packageName) return
+
+        val prefs = getRemotePreferences(Constants.PREFS_GROUP)
+        updateLocale()
+        prefs.registerOnSharedPreferenceChangeListener { _, _ -> updateLocale() }
+
+        installHooks()
+    }
+
+    private fun updateLocale() {
+        val prefs = getRemotePreferences(Constants.PREFS_GROUP)
+        // Per-app override wins; a blank/system-default value means "not configured",
+        // in which case the app falls back to the global language.
+        val perApp = prefs.getString(targetPackage, null)
+        val code = perApp?.takeIf { it.isNotBlank() && it != Constants.DEFAULT_LANGUAGE }
+            ?: prefs.getString(Constants.PREF_GLOBAL_LANGUAGE, Constants.DEFAULT_LANGUAGE)
+        forcedLocale = if (code.isNullOrBlank() || code == Constants.DEFAULT_LANGUAGE) {
+            null
+        } else {
+            Locale.forLanguageTag(code)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installHooks() {
+        safeHook("Locale.getDefault()") {
+            hook(Locale::class.java.getDeclaredMethod("getDefault")).intercept { chain ->
+                forcedLocale ?: chain.proceed()
             }
         }
-    }
-
-    private fun XSharedPreferences.makeWorldReadable() {
-        try {
-            val chmod = Runtime.getRuntime().exec("chmod 664 ${file.absolutePath}")
-            chmod.waitFor()
-            reload()
-        } catch (e: Exception) {
-            log("Failed to make preferences readable: ${e.message}")
+        safeHook("Locale.getDefault(Category)") {
+            hook(Locale::class.java.getDeclaredMethod("getDefault", Locale.Category::class.java))
+                .intercept { chain -> forcedLocale ?: chain.proceed() }
         }
-    }
 
-    override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam?) {
-        lpparam?.packageName?.let { packageName ->
-            if (packageName == BuildConfig.APPLICATION_ID) {
-                return
+        safeHook("Resources.getConfiguration()") {
+            hook(Resources::class.java.getDeclaredMethod("getConfiguration")).intercept { chain ->
+                val config = chain.proceed() as Configuration
+                forcedLocale?.let { config.locale = it }
+                config
             }
-
-            pref.reload()
-            val languageCode = LanguageUtils.getLanguageForPackage(packageName, pref)
-
-            if (languageCode == Constants.DEFAULT_LANGUAGE) {
-                return
-            }
-
-            // Use Locale.forLanguageTag for long language codes
-            hookLocaleAPIs(lpparam, Locale.forLanguageTag(languageCode))
-        }
-    }
-
-    private fun hookLocaleAPIs(
-        lpparam: XC_LoadPackage.LoadPackageParam,
-        locale: Locale
-    ) {
-        try {
-            hookCommonLocaleAPIs(lpparam, locale)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                hookApi24PlusLocaleAPIs(lpparam, locale)
-            } else {
-                hookPreApi24LocaleAPIs(lpparam, locale)
-            }
-
-        } catch (e: Exception) {
-            log("Error during hooking process: ${e.message}")
-            e.printStackTrace()
-        }
-    }
-
-    private fun hookCommonLocaleAPIs(
-        lpparam: XC_LoadPackage.LoadPackageParam,
-        locale: Locale
-    ) {
-        try {
-            XposedHelpers.findAndHookMethod(
-                Locale::class.java.name,
-                lpparam.classLoader,
-                "getDefault",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        param.result = locale
-                    }
-                }
-            )
-        } catch (e: Throwable) {
-            log("Error hooking Locale.getDefault(): ${e.message}")
         }
 
-        try {
-            XposedHelpers.findAndHookMethod(
-                Resources::class.java.name,
-                lpparam.classLoader,
-                "getConfiguration",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val config = param.result as Configuration
-                        XposedHelpers.setObjectField(config, "locale", locale)
-                    }
-                }
-            )
-        } catch (e: Throwable) {
-            log("Error hooking Resources.getConfiguration(): ${e.message}")
-        }
-
-        try {
-            XposedHelpers.findAndHookMethod(
-                Resources::class.java.name,
-                lpparam.classLoader,
-                "updateConfiguration",
-                Configuration::class.java,
-                android.util.DisplayMetrics::class.java,
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val config = param.args[0] as Configuration
-                        try {
-                            XposedHelpers.setObjectField(config, "locale", locale)
-                        } catch (e: Throwable) {
-                        }
-                    }
-                }
-            )
-        } catch (e: Throwable) {
-            log("Error hooking Resources.updateConfiguration: ${e.message}")
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            try {
-                XposedHelpers.findAndHookMethod(
-                    Configuration::class.java.name,
-                    lpparam.classLoader,
-                    "setLocale",
-                    Locale::class.java,
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            XposedHelpers.setObjectField(param.thisObject, "locale", locale)
-                        }
-                    }
+        safeHook("Resources.updateConfiguration()") {
+            hook(
+                Resources::class.java.getDeclaredMethod(
+                    "updateConfiguration",
+                    Configuration::class.java,
+                    android.util.DisplayMetrics::class.java
                 )
-            } catch (e: Throwable) {
-                log("Error hooking Configuration.setLocale: ${e.message}")
+            ).intercept { chain ->
+                forcedLocale?.let { (chain.getArg(0) as Configuration).locale = it }
+                chain.proceed()
             }
         }
 
-        try {
-            XposedHelpers.findAndHookMethod(
-                Resources::class.java.name,
-                lpparam.classLoader,
-                "getSystem",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val resources = param.result as Resources
-                        val config = resources.configuration
-                        XposedHelpers.setObjectField(config, "locale", locale)
-                    }
-                }
-            )
-        } catch (e: Throwable) {
-            log("Error hooking Resources.getSystem(): ${e.message}")
+        safeHook("Configuration.setLocale()") {
+            hook(
+                Configuration::class.java.getDeclaredMethod("setLocale", Locale::class.java)
+            ).intercept { chain ->
+                val result = chain.proceed()
+                forcedLocale?.let { (chain.thisObject as Configuration).locale = it }
+                result
+            }
         }
 
-        try {
-            XposedHelpers.findAndHookConstructor(
-                Configuration::class.java.name,
-                lpparam.classLoader,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        XposedHelpers.setObjectField(param.thisObject, "locale", locale)
-                    }
-                }
-            )
-        } catch (e: Throwable) {
-            log("Error hooking Configuration constructor: ${e.message}")
-        }
-    }
-
-    private fun hookApi24PlusLocaleAPIs(
-        lpparam: XC_LoadPackage.LoadPackageParam,
-        locale: Locale
-    ) {
-        try {
-            XposedHelpers.findAndHookMethod(
-                Locale::class.java.name,
-                lpparam.classLoader,
-                "getDefault",
-                Locale.Category::class.java,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        param.result = locale
-                    }
-                }
-            )
-        } catch (e: Throwable) {
-            log("Error hooking Locale.getDefault(Category): ${e.message}")
+        safeHook("Resources.getSystem()") {
+            hook(Resources::class.java.getDeclaredMethod("getSystem")).intercept { chain ->
+                val resources = chain.proceed() as Resources
+                forcedLocale?.let { resources.configuration.locale = it }
+                resources
+            }
         }
 
-        try {
-            XposedHelpers.findAndHookMethod(
-                "android.content.res.Configuration", lpparam.classLoader,
-                "getLocales", object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        // Use XposedHelpers to create LocaleList to avoid direct API call
-                        val localeListClass = XposedHelpers.findClass(
-                            "android.os.LocaleList",
-                            lpparam.classLoader
-                        )
-                        val localeList = try {
-                            XposedHelpers.newInstance(
-                                localeListClass,
-                                arrayOf<Any>(locale)
-                            )
-                        } catch (e: Throwable) {
-                            try {
-                                // If array constructor fails, try the varargs constructor
-                                XposedHelpers.callStaticMethod(
-                                    localeListClass,
-                                    "create",
-                                    locale
-                                )
-                            } catch (e2: Throwable) {
-                                try {
-                                    XposedHelpers.callStaticMethod(
-                                        localeListClass,
-                                        "getDefault"
-                                    )
-                                    XposedHelpers.callStaticMethod(
-                                        localeListClass,
-                                        "forLanguageTags",
-                                        locale.toLanguageTag()
-                                    )
-                                } catch (e3: Throwable) {
-                                    log("Failed to create LocaleList: ${e3.message}")
-                                    null
-                                }
-                            }
-                        }
-                        param.result = localeList
-                    }
-                }
-            )
-        } catch (e: Throwable) {
-            log("Error hooking Configuration.getLocales(): ${e.message}")
+        safeHook("Configuration.<init>()") {
+            hook(Configuration::class.java.getDeclaredConstructor()).intercept { chain ->
+                val result = chain.proceed()
+                forcedLocale?.let { (chain.thisObject as Configuration).locale = it }
+                result
+            }
         }
 
-        try {
-            XposedHelpers.findAndHookMethod(
-                "android.content.res.Configuration", lpparam.classLoader,
-                "setLocales",
-                "android.os.LocaleList",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        // Use XposedHelpers to create LocaleList to avoid direct API call
-                        val localeListClass = XposedHelpers.findClass(
-                            "android.os.LocaleList",
-                            lpparam.classLoader
-                        )
-                        // Create a LocaleList using reflection to support all API levels
-                        val localeList = try {
-                            XposedHelpers.newInstance(
-                                localeListClass,
-                                arrayOf<Any>(locale)
-                            )
-                        } catch (e: Throwable) {
-                            try {
-                                XposedHelpers.callStaticMethod(
-                                    localeListClass,
-                                    "create",
-                                    locale
-                                )
-                            } catch (e2: Throwable) {
-                                try {
-                                    XposedHelpers.callStaticMethod(
-                                        localeListClass,
-                                        "getDefault"
-                                    )
-
-                                    XposedHelpers.callStaticMethod(
-                                        localeListClass,
-                                        "forLanguageTags",
-                                        locale.toLanguageTag()
-                                    )
-                                } catch (e3: Throwable) {
-                                    log("Failed to create LocaleList: ${e3.message}")
-                                    null
-                                }
-                            }
-                        }
-                        param.args[0] = localeList
-                    }
-                }
-            )
-        } catch (e: Throwable) {
-            log("Error hooking Configuration.setLocales: ${e.message}")
+        safeHook("Configuration.<init>(Configuration)") {
+            val ctor: Constructor<Configuration> =
+                Configuration::class.java.getDeclaredConstructor(Configuration::class.java)
+            hook(ctor).intercept { chain ->
+                val result = chain.proceed()
+                forcedLocale?.let { (chain.thisObject as Configuration).locale = it }
+                result
+            }
         }
 
-        try {
-            XposedHelpers.findAndHookMethod(
-                "android.os.LocaleList", lpparam.classLoader,
-                "getDefault", object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val localeListClass = XposedHelpers.findClass(
-                            "android.os.LocaleList",
-                            lpparam.classLoader
-                        )
-                        val localeList = try {
-                            XposedHelpers.newInstance(
-                                localeListClass,
-                                arrayOf<Any>(locale)
-                            )
-                        } catch (e: Throwable) {
-                            try {
-                                XposedHelpers.callStaticMethod(
-                                    localeListClass,
-                                    "create",
-                                    locale
-                                )
-                            } catch (e2: Throwable) {
-                                try {
-                                    XposedHelpers.callStaticMethod(
-                                        localeListClass,
-                                        "forLanguageTags",
-                                        locale.toLanguageTag()
-                                    )
-                                } catch (e3: Throwable) {
-                                    log("Failed to create LocaleList: ${e3.message}")
-                                    null
-                                }
-                            }
-                        }
-                        param.result = localeList
-                    }
-                }
-            )
-        } catch (e: Throwable) {
-            log("Error hooking LocaleList.getDefault(): ${e.message}")
+        safeHook("Configuration.getLocales()") {
+            hook(Configuration::class.java.getDeclaredMethod("getLocales")).intercept { chain ->
+                val locale = forcedLocale ?: return@intercept chain.proceed()
+                LocaleList(locale)
+            }
         }
 
-        try {
-            XposedHelpers.findAndHookMethod(
-                "android.os.LocaleList", lpparam.classLoader,
-                "getAdjustedDefault", object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val localeListClass = XposedHelpers.findClass(
-                            "android.os.LocaleList",
-                            lpparam.classLoader
-                        )
-                        val localeList = try {
-                            XposedHelpers.newInstance(
-                                localeListClass,
-                                arrayOf<Any>(locale)
-                            )
-                        } catch (e: Throwable) {
-                            try {
-                                XposedHelpers.callStaticMethod(
-                                    localeListClass,
-                                    "create",
-                                    locale
-                                )
-                            } catch (e2: Throwable) {
-                                try {
-                                    XposedHelpers.callStaticMethod(
-                                        localeListClass,
-                                        "forLanguageTags",
-                                        locale.toLanguageTag()
-                                    )
-                                } catch (e3: Throwable) {
-                                    log("Failed to create LocaleList: ${e3.message}")
-                                    null
-                                }
-                            }
-                        }
-                        param.result = localeList
-                    }
+        safeHook("Configuration.setLocales()") {
+            hook(
+                Configuration::class.java.getDeclaredMethod(
+                    "setLocales",
+                    LocaleList::class.java
+                )
+            ).intercept { chain ->
+                val locale = forcedLocale
+                if (locale != null) {
+                    chain.proceed(arrayOf<Any>(LocaleList(locale)))
+                } else {
+                    chain.proceed()
                 }
-            )
-        } catch (e: Throwable) {
-            log("Error hooking LocaleList.getAdjustedDefault(): ${e.message}")
+            }
+        }
+
+        safeHook("LocaleList.getDefault()") {
+            hook(LocaleList::class.java.getDeclaredMethod("getDefault")).intercept { chain ->
+                val locale = forcedLocale ?: return@intercept chain.proceed()
+                LocaleList(locale)
+            }
+        }
+
+        safeHook("LocaleList.getAdjustedDefault()") {
+            hook(LocaleList::class.java.getDeclaredMethod("getAdjustedDefault")).intercept { chain ->
+                val locale = forcedLocale ?: return@intercept chain.proceed()
+                LocaleList(locale)
+            }
         }
     }
 
-    private fun hookPreApi24LocaleAPIs(
-        lpparam: XC_LoadPackage.LoadPackageParam,
-        locale: Locale
-    ) {
+    private inline fun safeHook(name: String, block: () -> Unit) {
         try {
-            XposedHelpers.findAndHookConstructor(
-                Configuration::class.java.name,
-                lpparam.classLoader,
-                Configuration::class.java,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val newConfig = param.thisObject as Configuration
-                        XposedHelpers.setObjectField(newConfig, "locale", locale)
-                    }
-                }
-            )
-        } catch (e: Throwable) {
-            log("Error hooking Configuration constructor: ${e.message}")
+            block()
+        } catch (t: Throwable) {
+            log(Log.ERROR, TAG, "Failed to hook $name", t)
         }
     }
 }

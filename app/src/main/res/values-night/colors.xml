@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material 3 dark scheme -->
+    <color name="md_primary">#A9C3FF</color>
+    <color name="md_on_primary">#002C71</color>
+    <color name="md_primary_container">#0A4495</color>
+    <color name="md_on_primary_container">#DCE4FF</color>
+    <color name="md_secondary">#BFC6DC</color>
+    <color name="md_on_secondary">#293041</color>
+    <color name="md_secondary_container">#3F4759</color>
+    <color name="md_on_secondary_container">#DBE2F9</color>
+    <color name="md_tertiary">#82CFFF</color>
+    <color name="md_on_tertiary">#00344D</color>
+    <color name="md_background">#121318</color>
+    <color name="md_on_background">#E3E2E6</color>
+    <color name="md_surface">#121318</color>
+    <color name="md_on_surface">#E3E2E6</color>
+    <color name="md_surface_variant">#43474E</color>
+    <color name="md_on_surface_variant">#C4C6D0</color>
+    <color name="md_surface_container">#1B1B21</color>
+    <color name="md_surface_container_high">#26262C</color>
+    <color name="md_outline">#8E9099</color>
+    <color name="md_outline_variant">#43474E</color>
+    <color name="md_error">#FFB4AB</color>
+    <color name="md_on_error">#690005</color>
+    <color name="md_error_container">#93000A</color>
+    <color name="md_on_error_container">#FFDAD6</color>
+
+    <color name="banner_background">#93000A</color>
+    <color name="banner_on">#FFDAD6</color>
+</resources>

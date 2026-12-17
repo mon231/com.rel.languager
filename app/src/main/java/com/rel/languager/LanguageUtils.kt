@@ -1,38 +1,31 @@
 package com.rel.languager
-import com.rel.languager.Constants.DEFAULT_LANGUAGE
 
 import java.util.Locale
-import android.content.SharedPreferences
 
 object LanguageUtils {
-    fun getLanguageForPackage(packageName: String, prefs: SharedPreferences): String {
-        return prefs.getString(packageName, DEFAULT_LANGUAGE) ?: DEFAULT_LANGUAGE
-    }
-
-    fun getAllLanguageMappings(prefs: SharedPreferences): Map<String, String> {
-        val map = mutableMapOf<String, String>()
-
-        for ((key, value) in prefs.all) {
-            if (value is String && key != com.rel.languager.Constants.PREF_APP_LANGUAGE_MAP) {
-                map[key] = value
-            }
-        }
-
-        return map
-    }
 
     fun getAvailableLanguages(): List<Locale> {
         val localeList = Locale.getAvailableLocales().toMutableList()
 
         // Filter out locales with empty language tags and sort by display name
-        val filteredList = localeList.filter { it.toLanguageTag().isNotEmpty() && it.toLanguageTag() != "und" }
-        val sortedList = filteredList.sortedBy { it.getDisplayName(Locale.getDefault()) }
+        val filteredList =
+            localeList.filter { it.toLanguageTag().isNotEmpty() && it.toLanguageTag() != "und" }
+                .sortedBy { it.getDisplayName(Locale.getDefault()) }
 
         // Add default locale at the beginning
         val resultList = mutableListOf<Locale>()
         resultList.add(Locale.getDefault())
-        resultList.addAll(sortedList)
+        resultList.addAll(filteredList)
 
         return resultList.distinct().toMutableList()
+    }
+
+    /** Human readable label for a stored language tag, or the system-default text for [Constants.DEFAULT_LANGUAGE]. */
+    fun getLanguageDisplayLabel(code: String?, systemDefaultLabel: String): String {
+        if (code.isNullOrBlank() || code == Constants.DEFAULT_LANGUAGE) {
+            return systemDefaultLabel
+        }
+        val locale = Locale.forLanguageTag(code)
+        return "${locale.displayName} ($code)"
     }
 }

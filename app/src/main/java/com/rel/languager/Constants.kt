@@ -1,7 +1,12 @@
 package com.rel.languager
 
 object Constants {
-    const val SHARED_PREF_FILE_NAME = "languager_prefs"
-    const val PREF_APP_LANGUAGE_MAP = "pref_app_language_map"
+    /** Remote preferences group shared with the Xposed framework. */
+    const val PREFS_GROUP = "languager_prefs"
+
+    /** Key holding the language tag applied to every app that has no per-app override. */
+    const val PREF_GLOBAL_LANGUAGE = "pref_global_language"
+
+    /** "Follow the system locale" sentinel. */
     const val DEFAULT_LANGUAGE = "SYS"
 }
